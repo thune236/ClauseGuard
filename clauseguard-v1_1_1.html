@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>ClauseGuard v1.1.1 — Quét Thư Mục &amp; Đọc Trực Tiếp Word (.docx), PDF Hợp Đồng</title>
+  <meta name="description" content="Quét tự động thư mục hoặc chọn hàng loạt file Word (.docx), PDF, TXT để tự lọc hợp đồng, soi phí ẩn, bẫy mất cọc và điều khoản bất lợi 100% Client-Side." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    body { background-color: #090d16; color: #e2e8f0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .mono { font-family: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace; }
+    textarea::-webkit-scrollbar, div::-webkit-scrollbar { width: 6px; height: 6px; }
+    textarea::-webkit-scrollbar-thumb, div::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    mark.hl-critical { background: rgba(244, 63, 94, 0.25); color: #fecdd3; border-bottom: 2px solid #f43f5e; padding: 0 3px; border-radius: 3px; }
+    mark.hl-high { background: rgba(245, 158, 11, 0.25); color: #fde68a; border-bottom: 2px solid #f59e0b; padding: 0 3px; border-radius: 3px; }
+    mark.hl-medium { background: rgba(56, 189, 248, 0.2); color: #bae6fd; border-bottom: 2px solid #38bdf8; padding: 0 3px; border-radius: 3px; }
+    .doc-card-active { border-color: #f59e0b !important; background-color: rgba(245, 158, 11, 0.08) !important; }
+
+    /* ===== BACKGROUND FX (4 kiểu, đổi bằng nút 🎨 trên header) ===== */
+    #bgfx { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+    #bgfx > div { position: absolute; opacity: 0; transition: opacity .6s ease; }
+    body > main, body > footer { position: relative; z-index: 1; }
+
+    /* 1) AURORA — các quầng sáng hổ phách / hồng / xanh trôi chậm */
+    .aur { width: 90vmax; height: 90vmax; border-radius: 50%; will-change: transform; }
+    .aur-1 { top: -45vmax; left: -35vmax; background: radial-gradient(circle, rgba(245,158,11,.30), transparent 62%); animation: drift1 26s ease-in-out infinite alternate; }
+    .aur-2 { bottom: -50vmax; right: -40vmax; background: radial-gradient(circle, rgba(244,63,94,.28), transparent 62%); animation: drift2 32s ease-in-out infinite alternate; }
+    .aur-3 { top: 25%; left: 30%; width: 70vmax; height: 70vmax; background: radial-gradient(circle, rgba(56,189,248,.18), transparent 62%); animation: drift3 38s ease-in-out infinite alternate; }
+    @keyframes drift1 { to { transform: translate(22vmax, 16vmax) scale(1.15); } }
+    @keyframes drift2 { to { transform: translate(-20vmax, -14vmax) scale(1.2); } }
+    @keyframes drift3 { to { transform: translate(-16vmax, 12vmax) scale(0.85); } }
+    body[data-bg="radar"] .aur { opacity: 1; }
+
+    /* 2) GRID — lưới mờ + quầng sáng phía trên, mờ dần ra rìa */
+    .grid-layer {
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(148,163,184,.16) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148,163,184,.16) 1px, transparent 1px);
+      background-size: 32px 32px;
+      -webkit-mask-image: radial-gradient(ellipse 110% 90% at 50% 30%, #000 35%, transparent 100%);
+              mask-image: radial-gradient(ellipse 110% 90% at 50% 30%, #000 35%, transparent 100%);
+    }
+    .grid-glow { inset: 0; background:
+      radial-gradient(ellipse 90% 45% at 50% -5%, rgba(245,158,11,.34), transparent 72%),
+      radial-gradient(ellipse 80% 40% at 95% 100%, rgba(244,63,94,.22), transparent 72%); }
+    body[data-bg="grid"] .grid-layer, body[data-bg="grid"] .grid-glow { opacity: 1; }
+
+    /* 3) RADAR — lưới + tia quét chạy dọc (hợp chủ đề "soi hợp đồng") */
+    .scan-line { left: 0; right: 0; height: 160px; top: -160px;
+      background: linear-gradient(to bottom, transparent, rgba(245,158,11,.14) 70%, rgba(245,158,11,.5) 99%, transparent 100%);
+      animation: scanY 7s linear infinite; will-change: transform; }
+    @keyframes scanY { to { transform: translateY(calc(100vh + 160px)); } }
+    body[data-bg="radar"] .grid-layer, body[data-bg="radar"] .scan-line { opacity: 1; }
+    body[data-bg="radar"] .grid-layer { -webkit-mask-image: none; mask-image: none; }
+    body[data-bg="radar"] .grid-glow { opacity: .6; }
+
+    /* 4) Gốc (đơn giản, nhẹ máy nhất) = không bật gì */
+
+    @media (prefers-reduced-motion: reduce) {
+      .aur, .scan-line { animation: none !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col" data-bg="aurora">
+
+  <!-- Background FX -->
+  <div id="bgfx" aria-hidden="true">
+    <div class="aur aur-1"></div>
+    <div class="aur aur-2"></div>
+    <div class="aur aur-3"></div>
+    <div class="grid-glow"></div>
+    <div class="grid-layer"></div>
+    <div class="scan-line"></div>
+  </div>
+
+  <!-- Navbar -->
+  <header class="border-b border-slate-800 bg-slate-950/90 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between flex-wrap gap-2">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-amber-400 to-rose-500 flex items-center justify-center text-slate-950 font-black text-lg shadow-lg shadow-amber-500/20">
+          CG
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-white text-lg tracking-tight">ClauseGuard</h1>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 mono">v1.1.1 • DOCX + PDF + Auto-Scan</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button onclick="downloadLogo()" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer">
+          ⬇ Logo (512px)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl w-full mx-auto px-4 py-6 flex-1 space-y-6">
+
+    <!-- Smart Scanner & Input Panel -->
+    <section id="dropzone" class="bg-slate-900/70 border border-dashed border-slate-700 rounded-xl p-4 space-y-3 transition">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Batch Multi-File Picker (Mobile & PC) -->
+          <button onclick="document.getElementById('multiFileInput').click()" class="text-xs px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold cursor-pointer">
+            📱 Chọn nhiều file (.docx / .pdf / .txt)
+          </button>
+          <input type="file" id="multiFileInput" class="hidden" multiple accept=".docx,.pdf,.txt,.md,.csv,.log" />
+
+          <!-- Folder Directory Scanner (Desktop Chrome/Edge) -->
+          <button id="btnScanFolder" onclick="scanDirectoryPicker()" class="text-xs px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 font-semibold cursor-pointer">
+            📁 Quét cả thư mục (PC)
+          </button>
+
+          <select id="docCategory" onchange="analyzeContract()" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 font-medium focus:outline-none">
+            <option value="all">Tự động nhận diện loại văn bản</option>
+            <option value="rent">Hợp đồng thuê trọ / mặt bằng</option>
+            <option value="finance">Vay tiêu dùng / Mua trả góp</option>
+            <option value="service">Điều khoản dịch vụ / App / Gym</option>
+            <option value="labor">Hợp đồng lao động / Thử việc</option>
+          </select>
+        </div>
+
+        <div class="flex flex-wrap gap-1.5">
+          <button onclick="loadSample('rent')" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 cursor-pointer">
+            Mẫu: Thuê trọ
+          </button>
+          <button onclick="loadSample('finance')" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 cursor-pointer">
+            Mẫu: Trả góp
+          </button>
+          <button onclick="loadSample('service')" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 cursor-pointer">
+            Mẫu: Dịch vụ
+          </button>
+          <button onclick="resetAll()" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 border border-slate-700 cursor-pointer">
+            Xóa
+          </button>
+        </div>
+      </div>
+
+      <!-- Scan Progress & Detected Contract Shelf -->
+      <div id="scanStatusBanner" class="hidden rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span id="scanStatusText" class="text-cyan-200 font-semibold">Đang quét tài liệu...</span>
+          <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+            <input type="checkbox" id="chkOnlyContracts" checked onchange="renderScannedList()" />
+            Chỉ hiện file nhận diện là Hợp đồng / Điều khoản
+          </label>
+        </div>
+        <div id="scannedFilesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[210px] overflow-y-auto pr-1"></div>
+      </div>
+
+      <textarea id="contractInput" rows="6" spellcheck="false"
+        placeholder="Kéo thả file Word (.docx), PDF (.pdf), chọn cả thư mục tài liệu ở nút phía trên, hoặc dán trực tiếp nội dung hợp đồng vào đây..."
+        class="w-full p-3 rounded-lg bg-slate-950 border border-slate-800 focus:border-amber-500 focus:outline-none text-xs sm:text-sm text-slate-200 leading-relaxed"></textarea>
+
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-[11px] text-slate-400">🔒 Hỗ trợ đọc trực tiếp <strong>.docx</strong> (Word) &amp; <strong>.pdf</strong> ngay trên trình duyệt, không gửi dữ liệu ra ngoài.</span>
+        <button onclick="analyzeContract()" class="px-5 py-2 rounded-lg bg-gradient-to-r from-amber-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-slate-950 font-bold text-xs sm:text-sm shadow-lg shadow-amber-500/20 cursor-pointer">
+          🔍 Soi Điều Khoản &amp; Phí Ẩn
+        </button>
+      </div>
+    </section>
+
+    <!-- Empty State -->
+    <div id="emptyState" class="border border-slate-800 border-dashed rounded-xl py-12 text-center text-sm text-slate-500 space-y-1.5 px-4">
+      <div>Chưa có văn bản nào được phân tích.</div>
+      <div class="text-xs text-slate-400">
+        Trên điện thoại: bấm <span class="text-amber-300 font-semibold">"Chọn nhiều file"</span> vào thư mục Zalo/Download để web tự lọc ra các bản hợp đồng. Trên PC: bấm <span class="text-cyan-300 font-semibold">"Quét cả thư mục"</span>.
+      </div>
+    </div>
+
+    <!-- Results Section -->
+    <section id="resultsSection" class="hidden space-y-5">
+
+      <!-- Active File Info Bar -->
+      <div id="activeFileBar" class="hidden bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2">
+          <span class="text-slate-400">Đang xem tệp:</span>
+          <span id="activeFileName" class="mono font-bold text-amber-300"></span>
+          <span id="activeFileTypeBadge" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 mono text-[10px]"></span>
+        </div>
+        <span id="activeFileMeta" class="text-slate-400 mono text-[11px]"></span>
+      </div>
+
+      <!-- Risk Score & Summary Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div id="riskScoreCard" class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-center items-center text-center">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400">Điểm An Toàn</div>
+          <div id="safetyScoreVal" class="mono text-3xl font-black text-emerald-400 mt-1">100/100</div>
+          <div id="safetyVerdict" class="text-xs font-semibold mt-1 text-emerald-300">An toàn</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 text-center flex flex-col justify-center">
+          <div id="cntCritical" class="mono text-2xl font-bold text-rose-400">0</div>
+          <div class="text-xs text-slate-400 mt-1">Rủi ro nghiêm trọng (Bẫy tiền/cọc)</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 text-center flex flex-col justify-center">
+          <div id="cntHigh" class="mono text-2xl font-bold text-amber-400">0</div>
+          <div class="text-xs text-slate-400 mt-1">Cảnh báo cao (Phí ẩn / Đơn phương)</div>
+        </div>
+        <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 text-center flex flex-col justify-center">
+          <div id="cntNumbers" class="mono text-2xl font-bold text-cyan-300">0</div>
+          <div class="text-xs text-slate-400 mt-1">Con số tiền / % lãi suất phát hiện</div>
+        </div>
+      </div>
+
+      <!-- Two Columns: Risk Breakdown & Highlighted Document -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+        <!-- Left: Detected Risks & Negotiation Checklist -->
+        <div class="lg:col-span-7 space-y-4">
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-xs font-semibold uppercase tracking-wider text-amber-300">⚠️ Chi Tiết Các Điểm Bất Lợi &amp; Phí Ẩn</h2>
+              <button onclick="copySummary()" id="copySummaryBtn" class="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer">
+                📋 Copy tóm tắt
+              </button>
+            </div>
+            <div id="riskCardsList" class="space-y-2.5"></div>
+          </div>
+
+          <!-- Extracted Money & Percentages -->
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 space-y-2.5">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-cyan-300">💰 Các Mốc Tiền, Lãi Suất &amp; Thời Hạn Đã Trích Xuất</h3>
+            <div id="extractedNumbersList" class="flex flex-wrap gap-2 text-xs mono"></div>
+          </div>
+        </div>
+
+        <!-- Right: Highlighted Original Text -->
+        <div class="lg:col-span-5 bg-slate-900/70 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">🖍️ Văn Bản Đã Tô Sáng Rủi Ro</h3>
+            <div class="flex items-center gap-2 text-[10px] mono">
+              <span class="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 border border-rose-500/40">Nghiêm trọng</span>
+              <span class="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-500/40">Cảnh báo</span>
+            </div>
+          </div>
+          <div id="highlightedDoc" class="p-3.5 rounded-lg bg-slate-950 border border-slate-800 text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-wrap max-h-[540px] overflow-y-auto"></div>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="border-t border-slate-800/80 py-4 text-center text-xs text-slate-500">
+    ClauseGuard v1.1.1 — Đọc trực tiếp Word (.docx), PDF &amp; Quét thư mục 100% Client-Side. Mang tính chất tham khảo nhận diện rủi ro trước khi ký.
+  </footer>
+
+  <script>
+    'use strict';
+
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    if (!('showDirectoryPicker' in window)) {
+      const btn = document.getElementById('btnScanFolder');
+      if (btn) btn.title = 'Trình duyệt này chưa hỗ trợ quét cả thư mục; hãy dùng nút Chọn nhiều file bên cạnh.';
+    }
+
+    const SAMPLES = {
+      rent: `HỢP ĐỒNG THUÊ PHÒNG TRỌ
+Điều 1: Giá thuê phòng là 3.500.000 VNĐ/tháng. Tiền đặt cọc là 7.000.000 VNĐ (tương đương 2 tháng tiền phòng). Thời hạn thuê tối thiểu 12 tháng.
+Điều 2: Chi phí dịch vụ: Điện tính theo đơn giá 4.200đ/kWh, nước 100.000đ/người, phí quản lý và rác 150.000đ/tháng. Bên A có quyền điều chỉnh tăng giá dịch vụ bất kỳ lúc nào mà không cần báo trước.
+Điều 3: Chấm dứt hợp đồng: Nếu Bên B chấm dứt hợp đồng trước thời hạn 12 tháng vì bất kỳ lý do gì sẽ mất toàn bộ tiền đặt cọc và phải bồi thường thêm 1 tháng tiền phòng. Khi trả phòng, Bên B phải chịu phí vệ sinh tổng quát 500.000đ và sơn sửa lại tường nếu có vết trầy xước nhỏ.
+Điều 4: Hợp đồng sẽ tự động gia hạn thêm 12 tháng với điều kiện tương tự nếu Bên B không thông báo bằng văn bản trước ít nhất 45 ngày trước ngày hết hạn.`,
+
+      finance: `THỎA THUẬN MUA TRẢ GÓP & TÍN DỤNG TIÊU DÙNG
+Khoản 1: Giá trị khoản vay: 20.000.000 VNĐ. Lãi suất ưu đãi 1.8%/tháng trong 3 tháng đầu, sau thời gian ưu đãi áp dụng lãi suất thả nổi 4.5%/tháng tính trên dư nợ gốc ban đầu.
+Khoản 2: Phí dịch vụ hồ sơ 1.200.000đ và phí bảo hiểm khoản vay bắt buộc 1.500.000đ sẽ được khấu trừ trực tiếp vào số tiền giải ngân.
+Khoản 3: Phí tất toán trước hạn: Nếu khách hàng thanh toán toàn bộ khoản vay trước thời hạn sẽ chịu phí phạt tất toán trước hạn bằng 8% trên tổng dư nợ còn lại.
+Khoản 4: Chậm thanh toán: Nếu chậm trả quá 01 ngày, khách hàng chịu lãi suất quá hạn bằng 150% lãi suất trong hạn, cộng thêm phí nhắc nợ 300.000đ mỗi lần phát sinh.`,
+
+      service: `ĐIỀU KHOẢN SỬ DỤNG GÓI HỘI VIÊN VIP
+1. Gói dùng thử miễn phí 7 ngày đầu. Sau khi kết thúc 7 ngày, hệ thống sẽ tự động gia hạn sang gói năm với mức phí 2.400.000 VNĐ trừ trực tiếp vào thẻ thanh toán đã liên kết mà không cần xác nhận lại.
+2. Chính sách hoàn tiền: Mọi khoản phí đã thanh toán đều không được hoàn lại trong mọi trường hợp, kể cả khi người dùng không sử dụng dịch vụ hoặc tài khoản bị tạm khóa.
+3. Công ty bảo lưu quyền thay đổi điều khoản, cắt giảm tính năng gói VIP hoặc đơn phương chấm dứt cung cấp dịch vụ bất cứ lúc nào mà không phải bồi thường thiệt hại.
+4. Mọi tranh chấp phát sinh chỉ được giải quyết tại cơ quan trọng tài do Công ty chỉ định và người dùng từ bỏ quyền khiếu nại tập thể.`
+    };
+
+    const RISK_RULES = [
+      {
+        id: 'forfeit_deposit',
+        severity: 'critical',
+        title: 'Bẫy mất toàn bộ tiền cọc & phạt bồi thường thêm',
+        regex: /(mất\s+(?:toàn\s+bộ|hết|100%)\s+(?:tiền\s+)?(?:đặt\s+)?cọc|không\s+hoàn\s+(?:trả\s+)?(?:tiền\s+)?cọc|bồi\s+thường\s+thêm)/gi,
+        advice: 'Yêu cầu bổ sung điều khoản: Được hoàn cọc nếu báo trước 30 ngày hoặc khi bên cho thuê vi phạm cam kết/sửa chữa chậm.'
+      },
+      {
+        id: 'auto_renewal',
+        severity: 'high',
+        title: 'Tự động gia hạn hợp đồng & trừ tiền tự động',
+        regex: /(tự\s+động\s+gia\s+hạn|trừ\s+trực\s+tiếp\s+vào\s+thẻ|không\s+cần\s+xác\s+nhận\s+lại|tự\s+động\s+tính\s+phí)/gi,
+        advice: 'Đặt lịch nhắc hủy trước hạn ít nhất 7 ngày hoặc yêu cầu sửa thành "chỉ gia hạn khi có xác nhận bằng văn bản/tin nhắn của hai bên".'
+      },
+      {
+        id: 'unilateral_change',
+        severity: 'high',
+        title: 'Quyền đơn phương thay đổi giá / điều khoản không cần báo trước',
+        regex: /(bất\s+kỳ\s+lúc\s+nào|bất\s+cứ\s+lúc\s+nào|không\s+cần\s+báo\s+trước|đơn\s+phương\s+(?:chấm\s+dứt|thay\s+đổi|điều\s+chỉnh)|bảo\s+lưu\s+quyền\s+thay\s+đổi)/gi,
+        advice: 'Đề nghị sửa lại: Mọi thay đổi về giá hoặc điều khoản phải thông báo trước tối thiểu 15–30 ngày và có sự đồng ý của cả hai bên.'
+      },
+      {
+        id: 'flat_interest_trap',
+        severity: 'critical',
+        title: 'Bẫy tính lãi trên dư nợ gốc ban đầu / Lãi suất thả nổi cao',
+        regex: /(dư\s+nợ\s+gốc\s+ban\s+đầu|lãi\s+suất\s+thả\s+nổi|150%\s+lãi\s+suất|lãi\s+suất\s+quá\s+hạn)/gi,
+        advice: 'Lãi tính trên dư nợ gốc ban đầu khiến lãi suất thực tế cao gần gấp đôi so với dư nợ giảm dần. Hãy hỏi rõ tổng số tiền phải trả hàng tháng.'
+      },
+      {
+        id: 'hidden_deductions',
+        severity: 'high',
+        title: 'Phí ẩn khấu trừ trực tiếp / Bảo hiểm bắt buộc / Phí tất toán',
+        regex: /(khấu\s+trừ\s+trực\s+tiếp|bảo\s+hiểm\s+(?:khoản\s+vay\s+)?bắt\s+buộc|phí\s+(?:phạt\s+)?tất\s+toán\s+trước\s+hạn|phí\s+vệ\s+sinh|phí\s+nhắc\s+nợ)/gi,
+        advice: 'Theo quy định, bảo hiểm khoản vay là tự nguyện. Yêu cầu liệt kê rõ từng khoản phí phát sinh vào phụ lục trước khi ký.'
+      },
+      {
+        id: 'no_refund',
+        severity: 'high',
+        title: 'Điều khoản miễn trừ trách nhiệm & không hoàn tiền mọi trường hợp',
+        regex: /(không\s+(?:được\s+)?hoàn\s+(?:trả\s+)?(?:lại\s+)?(?:tiền|phí)|trong\s+mọi\s+trường\s+hợp|không\s+phải\s+bồi\s+thường|miễn\s+trừ\s+mọi\s+trách\s+nhiệm)/gi,
+        advice: 'Yêu cầu bổ sung ngoại lệ hoàn tiền theo tỷ lệ thời gian chưa sử dụng nếu lỗi dịch vụ xuất phát từ phía nhà cung cấp.'
+      },
+      {
+        id: 'high_electricity',
+        severity: 'medium',
+        title: 'Đơn giá điện / nước cao hơn biểu giá nhà nước',
+        regex: /(điện\s+[^.\n]{0,25}(?:3\.[89]\d\d|4\.\d{3}|5\.\d{3})\s*(?:đ|vnđ|đồng))/gi,
+        advice: 'Kiểm tra lại công tơ riêng và hỏi rõ cách tính điện sinh hoạt bậc thang hoặc giá điện kinh doanh trước khi chốt.'
+      }
+    ];
+
+    const CONTRACT_KEYWORDS_RE = /(hợp\s+đồng|thỏa\s+thuận|điều\s+khoản|bên\s+a|bên\s+b|đặt\s+cọc|thanh\s+toán|lãi\s+suất|chấm\s+dứt|bồi\s+thường|cam\s+kết|điều\s+1)/i;
+
+    let scannedDocs = [];
+    let activeDocId = null;
+    let lastReportSummary = '';
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    async function extractTextFromDocx(arrayBuffer) {
+      if (!window.JSZip) throw new Error('Chưa tải được thư viện đọc DOCX (JSZip).');
+      const zip = await JSZip.loadAsync(arrayBuffer);
+      const docXmlFile = zip.file('word/document.xml');
+      if (!docXmlFile) throw new Error('Tệp DOCX không hợp lệ (thiếu word/document.xml).');
+      const xmlStr = await docXmlFile.async('string');
+      const xmlDoc = new DOMParser().parseFromString(xmlStr, 'application/xml');
+      const paragraphs = xmlDoc.getElementsByTagName('w:p');
+      const lines = [];
+      for (let i = 0; i < paragraphs.length; i++) {
+        const textNodes = paragraphs[i].getElementsByTagName('w:t');
+        let line = '';
+        for (let j = 0; j < textNodes.length; j++) {
+          line += textNodes[j].textContent || '';
+        }
+        if (line.trim()) lines.push(line.trim());
+      }
+      return lines.join('\n');
+    }
+
+    async function extractTextFromPdf(arrayBuffer) {
+      if (!window.pdfjsLib) throw new Error('Chưa tải được thư viện đọc PDF (PDF.js).');
+      const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+      const pdf = await loadingTask.promise;
+      const pagesText = [];
+      const maxPages = Math.min(pdf.numPages, 40);
+      for (let p = 1; p <= maxPages; p++) {
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        const strings = content.items.map(item => item.str);
+        const pageStr = strings.join(' ').replace(/\s{2,}/g, ' ').trim();
+        if (pageStr) pagesText.push(pageStr);
+      }
+      const full = pagesText.join('\n\n');
+      if (!full.trim()) {
+        return '[CẢNH BÁO PDF DẠNG ẢNH SCAN]: Tệp PDF này được tạo từ ảnh chụp/scan nên không có lớp chữ văn bản để trích xuất trực tiếp.';
+      }
+      return full;
+    }
+
+    async function extractTextFromFile(file) {
+      const name = file.name;
+      const ext = name.split('.').pop().toLowerCase();
+      if (ext === 'docx') {
+        const buf = await file.arrayBuffer();
+        return { text: await extractTextFromDocx(buf), ext: 'DOCX' };
+      }
+      if (ext === 'pdf') {
+        const buf = await file.arrayBuffer();
+        return { text: await extractTextFromPdf(buf), ext: 'PDF' };
+      }
+      if (ext === 'doc') {
+        return {
+          text: '[LƯU Ý ĐỊNH DẠNG .DOC CŨ]: Trình duyệt chỉ giải mã trực tiếp chuẩn .docx mới. Hãy mở tệp bằng Word/Google Docs và lưu lại dưới dạng .docx hoặc .pdf.',
+          ext: 'DOC'
+        };
+      }
+      const TEXT_EXTS = ['txt', 'md', 'csv', 'log', 'tsv', 'rtf'];
+      if (!TEXT_EXTS.includes(ext)) {
+        throw new Error(`Định dạng .${ext} chưa hỗ trợ (chỉ đọc .docx, .pdf, .txt, .md, .csv, .log). Ảnh chụp hợp đồng chưa đọc được chữ.`);
+      }
+      const txt = await file.text();
+      // Phát hiện file nhị phân giả đuôi văn bản (nhiều ký tự rác �)
+      const sample = txt.slice(0, 4000);
+      const bad = (sample.match(/\uFFFD/g) || []).length;
+      if (sample.length && bad / sample.length > 0.02) {
+        throw new Error('Tệp này là dữ liệu nhị phân, không phải văn bản — không đọc được.');
+      }
+      return { text: txt, ext: ext.toUpperCase() };
+    }
+
+    const dropzone = document.getElementById('dropzone');
+    ['dragover', 'dragenter'].forEach(evt => dropzone.addEventListener(evt, e => {
+      e.preventDefault();
+      dropzone.classList.add('border-amber-500');
+    }));
+    ['dragleave', 'drop'].forEach(evt => dropzone.addEventListener(evt, e => {
+      e.preventDefault();
+      dropzone.classList.remove('border-amber-500');
+    }));
+    dropzone.addEventListener('drop', e => {
+      const files = Array.from(e.dataTransfer.files || []);
+      if (files.length) processFileBatch(files);
+    });
+
+    document.getElementById('multiFileInput').addEventListener('change', e => {
+      const files = Array.from(e.target.files || []);
+      if (files.length) processFileBatch(files);
+    });
+
+    async function scanDirectoryPicker() {
+      if (!('showDirectoryPicker' in window)) {
+        alert('Trình duyệt của bạn (đặc biệt trên điện thoại hoặc Safari/Firefox) chưa hỗ trợ quét cả thư mục. Hãy dùng nút "Chọn nhiều file" bên cạnh để chọn hàng loạt tài liệu!');
+        return;
+      }
+      try {
+        const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+        const banner = document.getElementById('scanStatusBanner');
+        const statusText = document.getElementById('scanStatusText');
+        banner.classList.remove('hidden');
+        statusText.textContent = `Đang duyệt thư mục "${dirHandle.name}"...`;
+
+        const collectedFiles = [];
+        async function walkDir(handle, depth = 0) {
+          if (depth > 4) return;
+          for await (const entry of handle.values()) {
+            if (entry.kind === 'file') {
+              if (/\.(docx|pdf|txt|md)$/i.test(entry.name) && !entry.name.startsWith('~$')) {
+                collectedFiles.push(await entry.getFile());
+              }
+            } else if (entry.kind === 'directory' && !entry.name.startsWith('.')) {
+              await walkDir(entry, depth + 1);
+            }
+          }
+        }
+        await walkDir(dirHandle);
+        if (!collectedFiles.length) {
+          statusText.textContent = `Không tìm thấy file .docx, .pdf hoặc .txt nào trong thư mục "${dirHandle.name}".`;
+          return;
+        }
+        await processFileBatch(collectedFiles);
+      } catch (err) {
+        if (err && err.name !== 'AbortError') {
+          alert('Không thể mở thư mục: ' + err.message);
+        }
+      }
+    }
+
+    function evaluateTextQuick(text) {
+      let critCount = 0, highCount = 0, medCount = 0;
+      for (const rule of RISK_RULES) {
+        rule.regex.lastIndex = 0;
+        if (rule.regex.test(text)) {
+          if (rule.severity === 'critical') critCount++;
+          else if (rule.severity === 'high') highCount++;
+          else medCount++;
+        }
+      }
+      const score = Math.max(5, 100 - (critCount * 22 + highCount * 12 + medCount * 6));
+      const isContract = CONTRACT_KEYWORDS_RE.test(text) || critCount > 0 || highCount > 0;
+      return { isContract, score, critCount, highCount };
+    }
+
+    async function processFileBatch(files) {
+      const banner = document.getElementById('scanStatusBanner');
+      const statusText = document.getElementById('scanStatusText');
+      banner.classList.remove('hidden');
+
+      scannedDocs = [];
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        statusText.textContent = `Đang đọc & lọc hợp đồng (${i + 1}/${files.length}): ${f.name}...`;
+        try {
+          const { text, ext } = await extractTextFromFile(f);
+          const ev = evaluateTextQuick(text);
+          scannedDocs.push({
+            id: 'doc_' + i + '_' + Date.now(),
+            name: f.name,
+            ext,
+            sizeKb: Math.max(1, Math.round(f.size / 1024)),
+            text,
+            ...ev
+          });
+        } catch (err) {
+          scannedDocs.push({
+            id: 'doc_err_' + i,
+            name: f.name,
+            ext: 'LỖI',
+            sizeKb: Math.max(1, Math.round(f.size / 1024)),
+            text: `Không đọc được tệp ${f.name}: ${err.message}`,
+            isContract: false,
+            score: 100,
+            critCount: 0,
+            highCount: 0
+          });
+        }
+      }
+
+      scannedDocs.sort((a, b) => Number(b.isContract) - Number(a.isContract) || a.score - b.score);
+
+      const contractCount = scannedDocs.filter(d => d.isContract).length;
+      statusText.textContent = `Đã quét ${scannedDocs.length} tệp — Tự động lọc được ${contractCount} văn bản hợp đồng / điều khoản:`;
+
+      renderScannedList();
+
+      const firstTarget = scannedDocs.find(d => d.isContract) || scannedDocs[0];
+      if (firstTarget) selectScannedDoc(firstTarget.id);
+    }
+
+    function renderScannedList() {
+      const onlyContracts = document.getElementById('chkOnlyContracts').checked;
+      const list = onlyContracts ? scannedDocs.filter(d => d.isContract) : scannedDocs;
+      const grid = document.getElementById('scannedFilesGrid');
+
+      if (!list.length) {
+        grid.innerHTML = `<div class="col-span-full text-slate-400 py-2">Không có tệp nào khớp từ khóa hợp đồng. Bỏ chọn ô <em>"Chỉ hiện file nhận diện là Hợp đồng"</em> ở góc phải để xem toàn bộ ${scannedDocs.length} tệp đã nạp.</div>`;
+        return;
+      }
+
+      grid.innerHTML = list.map(d => {
+        const activeCls = d.id === activeDocId ? 'doc-card-active' : 'border-slate-800 bg-slate-950/80 hover:border-slate-600';
+        const scoreColor = d.score >= 80 ? 'text-emerald-400' : d.score >= 50 ? 'text-amber-400' : 'text-rose-400';
+        return `
+          <button onclick="selectScannedDoc('${d.id}')" class="text-left p-2.5 rounded-lg border transition cursor-pointer flex flex-col justify-between gap-1 ${activeCls}">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="font-semibold text-slate-200 truncate" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 mono shrink-0">${d.ext}</span>
+            </div>
+            <div class="flex items-center justify-between text-[11px] mono">
+              ${d.ext === 'LỖI'
+                ? `<span class="text-rose-400 font-bold">⚠ Không đọc được</span>`
+                : `<span class="${scoreColor} font-bold">An toàn: ${d.score}/100</span>`}
+              <span class="text-slate-400">${d.ext === 'LỖI' ? '' : d.critCount + ' bẫy • '}${d.sizeKb}KB</span>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectScannedDoc(docId) {
+      const doc = scannedDocs.find(d => d.id === docId);
+      if (!doc) return;
+      activeDocId = docId;
+      renderScannedList();
+
+      document.getElementById('contractInput').value = doc.text;
+      const bar = document.getElementById('activeFileBar');
+      bar.classList.remove('hidden');
+      document.getElementById('activeFileName').textContent = doc.name;
+      document.getElementById('activeFileTypeBadge').textContent = doc.ext;
+      document.getElementById('activeFileMeta').textContent = `${doc.text.length.toLocaleString('vi-VN')} ký tự`;
+
+      analyzeContract();
+    }
+
+    function loadSample(type) {
+      activeDocId = null;
+      document.getElementById('scanStatusBanner').classList.add('hidden');
+      document.getElementById('activeFileBar').classList.add('hidden');
+      document.getElementById('contractInput').value = SAMPLES[type] || SAMPLES.rent;
+      document.getElementById('docCategory').value = type;
+      analyzeContract();
+    }
+
+    function resetAll() {
+      scannedDocs = [];
+      activeDocId = null;
+      document.getElementById('contractInput').value = '';
+      document.getElementById('multiFileInput').value = '';
+      document.getElementById('scanStatusBanner').classList.add('hidden');
+      document.getElementById('activeFileBar').classList.add('hidden');
+      document.getElementById('resultsSection').classList.add('hidden');
+      document.getElementById('emptyState').classList.remove('hidden');
+      lastReportSummary = '';
+    }
+
+    function analyzeContract() {
+      const rawText = document.getElementById('contractInput').value.trim();
+      if (!rawText) {
+        document.getElementById('resultsSection').classList.add('hidden');
+        document.getElementById('emptyState').classList.remove('hidden');
+        return;
+      }
+
+      const detectedRisks = [];
+      const highlightSpans = [];
+
+      for (const rule of RISK_RULES) {
+        rule.regex.lastIndex = 0;
+        let match;
+        const snippets = [];
+        while ((match = rule.regex.exec(rawText)) !== null) {
+          const start = match.index;
+          const end = start + match[0].length;
+          highlightSpans.push({ start, end, severity: rule.severity });
+
+          const ctxStart = Math.max(0, start - 35);
+          const ctxEnd = Math.min(rawText.length, end + 55);
+          snippets.push('"...' + rawText.slice(ctxStart, ctxEnd).replace(/\s+/g, ' ').trim() + '..."');
+        }
+        if (snippets.length > 0) {
+          detectedRisks.push({
+            severity: rule.severity,
+            title: rule.title,
+            advice: rule.advice,
+            snippets: Array.from(new Set(snippets)).slice(0, 3)
+          });
+        }
+      }
+
+      const moneyMatches = rawText.match(/\b\d{1,3}(?:[.,]\d{3})+(?:\s*(?:vnđ|đồng|đ|vnd))?\b|\b\d+(?:[.,]\d+)?\s*(?:%|triệu|tháng|ngày)\b/gi) || [];
+      const uniqueNumbers = Array.from(new Set(moneyMatches.map(s => s.trim()))).slice(0, 24);
+
+      const critCount = detectedRisks.filter(r => r.severity === 'critical').length;
+      const highCount = detectedRisks.filter(r => r.severity === 'high').length;
+      const medCount = detectedRisks.filter(r => r.severity === 'medium').length;
+
+      const penalty = critCount * 22 + highCount * 12 + medCount * 6;
+      const score = Math.max(5, 100 - penalty);
+
+      renderResults(rawText, detectedRisks, highlightSpans, uniqueNumbers, score, critCount, highCount);
+    }
+
+    function renderResults(rawText, risks, spans, numbers, score, critCount, highCount) {
+      document.getElementById('emptyState').classList.add('hidden');
+      document.getElementById('resultsSection').classList.remove('hidden');
+
+      const scoreEl = document.getElementById('safetyScoreVal');
+      const verdictEl = document.getElementById('safetyVerdict');
+      scoreEl.textContent = `${score}/100`;
+
+      if (score >= 80) {
+        scoreEl.className = 'mono text-3xl font-black text-emerald-400 mt-1';
+        verdictEl.textContent = 'Tương đối an toàn';
+        verdictEl.className = 'text-xs font-semibold mt-1 text-emerald-300';
+      } else if (score >= 50) {
+        scoreEl.className = 'mono text-3xl font-black text-amber-400 mt-1';
+        verdictEl.textContent = 'Cần thương lượng lại';
+        verdictEl.className = 'text-xs font-semibold mt-1 text-amber-300';
+      } else {
+        scoreEl.className = 'mono text-3xl font-black text-rose-400 mt-1';
+        verdictEl.textContent = 'Rủi ro cao — Cẩn trọng!';
+        verdictEl.className = 'text-xs font-semibold mt-1 text-rose-300';
+      }
+
+      document.getElementById('cntCritical').textContent = critCount;
+      document.getElementById('cntHigh').textContent = highCount;
+      document.getElementById('cntNumbers').textContent = numbers.length;
+
+      const listEl = document.getElementById('riskCardsList');
+      if (!risks.length) {
+        listEl.innerHTML = `<div class="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
+          ✅ Không phát hiện từ khóa bẫy cọc, tự động gia hạn hay phí ẩn phổ biến trong văn bản này. Bạn vẫn nên rà soát kỹ các con số tiền và thời hạn bên dưới.
+        </div>`;
+      } else {
+        const sevMeta = {
+          critical: { badge: 'NGHIÊM TRỌNG', cls: 'border-rose-500/40 bg-rose-500/10', badgeCls: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
+          high: { badge: 'CẢNH BÁO CAO', cls: 'border-amber-500/40 bg-amber-500/10', badgeCls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+          medium: { badge: 'LƯU Ý', cls: 'border-cyan-500/40 bg-cyan-500/10', badgeCls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' }
+        };
+        listEl.innerHTML = risks.map(r => {
+          const m = sevMeta[r.severity] || sevMeta.medium;
+          return `
+            <div class="rounded-lg border p-3 space-y-1.5 ${m.cls}">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="font-bold text-xs sm:text-sm text-white">${escapeHtml(r.title)}</span>
+                <span class="text-[10px] px-2 py-0.5 rounded border mono font-bold ${m.badgeCls}">${m.badge}</span>
+              </div>
+              <div class="text-xs text-slate-300 italic space-y-0.5">
+                ${r.snippets.map(s => `<div>${escapeHtml(s)}</div>`).join('')}
+              </div>
+              <div class="text-xs text-emerald-300 pt-1">
+                💡 <strong>Gợi ý xử lý:</strong> ${escapeHtml(r.advice)}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('extractedNumbersList').innerHTML = numbers.length
+        ? numbers.map(n => `<span class="px-2.5 py-1 rounded bg-slate-950 border border-slate-800 text-cyan-300">${escapeHtml(n)}</span>`).join('')
+        : '<span class="text-slate-500">Không tìm thấy con số tiền tệ hoặc tỷ lệ phần trăm cụ thể.</span>';
+
+      spans.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start));
+      const merged = [];
+      for (const sp of spans) {
+        if (!merged.length || sp.start >= merged[merged.length - 1].end) {
+          merged.push({ ...sp });
+        }
+      }
+
+      let htmlOut = '';
+      let cursor = 0;
+      for (const sp of merged) {
+        htmlOut += escapeHtml(rawText.slice(cursor, sp.start));
+        const cls = sp.severity === 'critical' ? 'hl-critical' : sp.severity === 'high' ? 'hl-high' : 'hl-medium';
+        htmlOut += `<mark class="${cls}">${escapeHtml(rawText.slice(sp.start, sp.end))}</mark>`;
+        cursor = sp.end;
+      }
+      htmlOut += escapeHtml(rawText.slice(cursor));
+      document.getElementById('highlightedDoc').innerHTML = htmlOut;
+
+      const fileHeader = activeDocId ? `Tệp: ${document.getElementById('activeFileName').textContent}\n` : '';
+      lastReportSummary = [
+        `=== BÁO CÁO RÀ SOÁT HỢP ĐỒNG (ClauseGuard v1.1.1) ===`,
+        `${fileHeader}Điểm an toàn: ${score}/100 (${verdictEl.textContent})`,
+        ``,
+        ...(risks.length
+          ? risks.map((r, i) => `${i + 1}. [${r.severity.toUpperCase()}] ${r.title}\n   - Trích đoạn: ${r.snippets[0]}\n   - Gợi ý: ${r.advice}`)
+          : ['Không phát hiện điều khoản bẫy phổ biến.']),
+        ``,
+        `Các con số đáng chú ý: ${numbers.join(', ') || 'Không có'}`
+      ].join('\n');
+    }
+
+    function copySummary() {
+      if (!lastReportSummary) return;
+      const btn = document.getElementById('copySummaryBtn');
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(lastReportSummary).catch(() => fallbackCopy(lastReportSummary));
+      } else {
+        fallbackCopy(lastReportSummary);
+      }
+      const old = btn.textContent;
+      btn.textContent = '✓ Đã copy';
+      setTimeout(() => { btn.textContent = old; }, 1200);
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+
+    function downloadLogo() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 512;
+      const ctx = canvas.getContext('2d');
+
+      const grad = ctx.createLinearGradient(0, 0, 512, 512);
+      grad.addColorStop(0, '#0f172a');
+      grad.addColorStop(1, '#020617');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 512);
+
+      const accent = ctx.createLinearGradient(96, 96, 416, 416);
+      accent.addColorStop(0, '#f59e0b');
+      accent.addColorStop(1, '#f43f5e');
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.roundRect(76, 76, 360, 360, 72);
+      ctx.fill();
+
+      ctx.fillStyle = '#090d16';
+      ctx.font = '900 165px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('CG', 256, 268);
+
+      const link = document.createElement('a');
+      link.download = 'clauseguard-logo.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    }
+
+  </script>
+</body>
+</html>
